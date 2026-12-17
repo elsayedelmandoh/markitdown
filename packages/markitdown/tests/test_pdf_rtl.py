@@ -15,9 +15,7 @@ VISUAL_SALAAM = "\ufee1\ufe8d\ufedf\ufeb3"
 # Visual-order shaped glyphs for "المزاد" and "تاريخ", in that token order,
 # as extracted from a line whose logical order is "تاريخ المزاد".
 VISUAL_AUCTION_DATE = (
-    "\ufea9\ufe8d\ufeaf\ufee1\ufedf\ufe8d"
-    " "
-    "\ufea5\ufef1\ufead\ufe8d\ufe95"
+    "\ufea9\ufe8d\ufeaf\ufee1\ufedf\ufe8d" " " "\ufea5\ufef1\ufead\ufe8d\ufe95"
 )
 # Visual-order shaped glyphs for "رقم" (number).
 VISUAL_NUMBER_WORD = "\ufee1\ufed5\ufead"
