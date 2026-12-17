@@ -91,8 +91,7 @@ _RTL_RANGES = (
 
 def _is_arabic_presentation_form(char: str) -> bool:
     return any(
-        start <= ord(char) <= end
-        for start, end in _ARABIC_PRESENTATION_FORM_RANGES
+        start <= ord(char) <= end for start, end in _ARABIC_PRESENTATION_FORM_RANGES
     )
 
 
@@ -109,9 +108,11 @@ def _normalize_arabic_presentation_forms(text: str) -> str:
     dialect spellings.
     """
     return "".join(
-        unicodedata.normalize("NFKC", char)
-        if _is_arabic_presentation_form(char)
-        else char
+        (
+            unicodedata.normalize("NFKC", char)
+            if _is_arabic_presentation_form(char)
+            else char
+        )
         for char in text
     )
 
@@ -181,9 +182,7 @@ def _normalize_rtl_pdf_text(text: str) -> str:
 
         leading = line[: len(line) - len(line.lstrip())]
         trailing = line[len(line.rstrip()) :]
-        result_lines.append(
-            leading + _reconstruct_visual_rtl_line(stripped) + trailing
-        )
+        result_lines.append(leading + _reconstruct_visual_rtl_line(stripped) + trailing)
 
     return "\n".join(result_lines)
 
