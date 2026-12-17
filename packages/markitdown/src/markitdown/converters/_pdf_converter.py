@@ -1,6 +1,7 @@
 import sys
 import io
 import re
+import unicodedata
 from typing import BinaryIO, Any
 
 from .._base_converter import DocumentConverter, DocumentConverterResult
@@ -64,6 +65,125 @@ def _merge_partial_numbering_lines(text: str) -> str:
         else:
             result_lines.append(line)
             i += 1
+
+    return "\n".join(result_lines)
+
+
+# Arabic Presentation Forms-A/B. Some PDF producers emit these shaped glyph
+# code points instead of standard Arabic letters, in visual (left-to-right)
+# order. Their presence is therefore a strong signal that a line was
+# extracted in visual order rather than Unicode logical order.
+_ARABIC_PRESENTATION_FORM_RANGES = ((0xFB50, 0xFDFF), (0xFE70, 0xFEFF))
+
+# Hebrew, Arabic, Arabic Supplement, Arabic Extended-A/B, and the Arabic
+# presentation-form blocks above.
+_RTL_RANGES = (
+    (0x0590, 0x05FF),
+    (0x0600, 0x06FF),
+    (0x0750, 0x077F),
+    (0x0870, 0x089F),
+    (0x08A0, 0x08FF),
+    (0xFB1D, 0xFB4F),
+    (0xFB50, 0xFDFF),
+    (0xFE70, 0xFEFF),
+)
+
+
+def _is_arabic_presentation_form(char: str) -> bool:
+    return any(
+        start <= ord(char) <= end
+        for start, end in _ARABIC_PRESENTATION_FORM_RANGES
+    )
+
+
+def _is_rtl_char(char: str) -> bool:
+    return any(start <= ord(char) <= end for start, end in _RTL_RANGES)
+
+
+def _normalize_arabic_presentation_forms(text: str) -> str:
+    """Map Arabic presentation forms to standard letters, char by char.
+
+    Only the two presentation-form blocks are touched (NFKC per character,
+    so ligatures expand); every other character passes through unchanged.
+    In particular this does not fold teh marbuta, hamza variants, or
+    dialect spellings.
+    """
+    return "".join(
+        unicodedata.normalize("NFKC", char)
+        if _is_arabic_presentation_form(char)
+        else char
+        for char in text
+    )
+
+
+def _reconstruct_visual_rtl_line(line: str) -> str:
+    """Rebuild logical order for one visually-extracted RTL line.
+
+    Token order is reversed and RTL tokens are reversed character by
+    character (before presentation-form normalization, so a ligature
+    glyph stays a single unit). Tokens containing Latin letters or digits
+    -- numbers, dates, identifiers, URLs -- are kept byte-for-byte intact
+    and only change position.
+    """
+    tokens = line.split(" ")
+    rebuilt: list[str] = []
+    for token in reversed(tokens):
+        if not token:
+            rebuilt.append(token)
+        elif any(char.isascii() and char.isalnum() for char in token):
+            rebuilt.append(token)
+        elif any(_is_rtl_char(char) for char in token):
+            rebuilt.append(_normalize_arabic_presentation_forms(token[::-1]))
+        else:
+            rebuilt.append(token)
+    return " ".join(rebuilt)
+
+
+def _normalize_rtl_pdf_text(text: str) -> str:
+    """Normalize Arabic/RTL text extracted from a PDF, line by line.
+
+    A line is only reconstructed when it both contains Arabic
+    presentation forms and is predominantly RTL. That gate keeps
+    already-logical Arabic, Egyptian dialect spelling, English, and
+    mixed lines without shaped glyphs byte-for-byte unchanged, at the
+    cost of leaving visually-reversed lines that contain no presentation
+    forms for a later, layout-aware phase. Markdown table lines keep
+    their cell order; each cell is normalized independently so header
+    and value stay paired.
+    """
+    result_lines: list[str] = []
+    for line in text.split("\n"):
+        stripped = line.strip()
+        if stripped.startswith("|") and stripped.endswith("|"):
+            cells = line.split("|")
+            result_lines.append(
+                "|".join(_normalize_rtl_pdf_text(cell) for cell in cells)
+            )
+            continue
+
+        if not any(_is_arabic_presentation_form(char) for char in line):
+            result_lines.append(line)
+            continue
+
+        rtl_count = sum(1 for char in line if _is_rtl_char(char))
+        # URLs are position-only tokens during reconstruction, so their
+        # letters should not make an otherwise RTL line look LTR-majority.
+        ltr_count = sum(
+            1
+            for token in line.split()
+            if "://" not in token and not token.startswith("www.")
+            for char in token
+            if char.isascii() and char.isalpha()
+        )
+        if rtl_count == 0 or rtl_count < ltr_count:
+            result_lines.append(_normalize_arabic_presentation_forms(line))
+            continue
+
+        leading = line[: len(line) - len(line.lstrip())]
+        trailing = line[len(line.rstrip()) :]
+        result_lines.append(
+            leading + _reconstruct_visual_rtl_line(stripped) + trailing
+        )
 
     return "\n".join(result_lines)
 
@@ -608,6 +728,10 @@ class PdfConverter(DocumentConverter):
             if not markdown:
                 pdf_bytes.seek(0)
                 markdown = extract_text(pdf_bytes)
+
+        # Normalize Arabic presentation forms and reconstruct gated
+        # visually-extracted RTL lines before other post-processing.
+        markdown = _normalize_rtl_pdf_text(markdown)
 
         # Post-process to merge MasterFormat-style partial numbering with following text
         markdown = _merge_partial_numbering_lines(markdown)
